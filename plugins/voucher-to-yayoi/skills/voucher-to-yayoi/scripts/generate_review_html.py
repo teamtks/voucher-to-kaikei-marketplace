@@ -329,7 +329,9 @@ def build_html(data: dict, suggested_filename: str) -> str:
   }}
   .f-taxamount {{ width: 84px; text-align: right; font-variant-numeric: tabular-nums; }}
   .f-desc-wide {{ flex: 1 1 100%; width: 100%; }}
-  .f-memo {{ width: 90px; }}
+  /* メモは書き込む量が多いため、同じ行の残りの幅いっぱいまで広げる(以前は90px固定で
+     短すぎた)。右端の削除ボタンは、その後ろにそのまま並ぶ。 */
+  .f-memo {{ flex: 1 1 0; min-width: 160px; }}
   .del-leg-btn {{
     margin-left: auto; border: none; background: none; color: #b23c17; cursor: pointer;
     font-size: 13px; padding: 2px 6px;
