@@ -26,6 +26,10 @@
   1=課税 / 0=非課税・不課税。
 - 列28=金額、列29=消費税額、列30=消費税区分コード、列31=税率コード。
   詳細は _TAX_RULES を参照。
+- 列42=付箋区分(0:なし 1:赤 2:緑 3:青 4:オレンジ 9:連絡用)、列43=付箋コメント
+  (全角30文字以内)。コードの意味はNX-Pro 会計大将のマニュアル「データ交換」の
+  仕訳レイアウトによる。列の位置は、実データの列42に0/1/2/4だけが現れ、マニュアルの
+  並び(付箋区分の直後が付箋コメント)とも合うことから判断した。
 - 列33・列34: 資金繰り(資金収支)表での分類。**現金・預金の側ではなく、
   その相手科目に紐づく**(例: 手数料を現金/A銀行/B銀行のどれで払っても
   常に同じ値になる)。科目コードから導出できないため、
@@ -89,18 +93,28 @@ def _purchase_rules() -> dict[str, TaxRule]:
     (実データで「課対仕入込10%適格」「課対仕入込軽減8%適格」を確認)。
 
     「適格」以外は免税事業者等からの課税仕入に対する経過措置で、控除できるのは
-    消費税相当額の一定割合だけになる。会計大将の取込形式には経過措置を表す専用の
+    消費税相当額の一定割合だけになる。この44列の取込形式には経過措置を表す専用の
     列が無く(実データ5,375行で確認)、控除額は消費税額そのものとして表現される
-    ため、割合を掛けた分子で税額を計算する:
+    ため、割合を掛けた分子で税額を計算する。どの割合を使うかは取引日で決まる
+    (令和8年度税制改正後の期間はSKILL.mdの表を参照):
       適格    → 10/110 (全額)
       区分80% → 8/110  (10/110の80%)
+      区分70% → 7/110  (10/110の70%)
       区分50% → 5/110  (10/110の50%)
+      区分30% → 3/110  (10/110の30%)
       控不    → 0      (控除できない)
     軽減8%も同様に 8/108 に割合を掛ける。
     """
     rules: dict[str, TaxRule] = {}
     # (インボイス区分, 控除割合の分子スケール)
-    invoice_scales = [("適格", 1.0), ("区分80%", 0.8), ("区分50%", 0.5), ("控不", 0.0)]
+    invoice_scales = [
+        ("適格", 1.0),
+        ("区分80%", 0.8),
+        ("区分70%", 0.7),
+        ("区分50%", 0.5),
+        ("区分30%", 0.3),
+        ("控不", 0.0),
+    ]
     # (税率の表記, 税率コード, 分子, 分母)
     rates = [("10%", "4", 10, 110), ("軽減8%", "5", 8, 108)]
     for rate_name, rate_code, num, den in rates:
@@ -138,6 +152,12 @@ _TAX_RULES: dict[str, TaxRule] = {
 }
 
 _ZERO_BLOCK = ("0", "0", "0", "0")
+
+# 免税事業者等からの課税仕入(経過措置の対象)に付ける、緑の付箋とそのコメント。
+# 緑は顧問先が別の目的で使っていることがあるため、コメントで見分けられるようにする。
+_STICKY_NONE = ("0", "")
+_STICKY_EXEMPT_SUPPLIER = ("2", "免税事業者")
+_TRANSITIONAL_SUFFIXES = ("区分80%", "区分70%", "区分50%", "区分30%")
 
 _SUPPORTED_TAX_CATEGORIES = ", ".join([NO_TAX_CATEGORY, *_TAX_RULES])
 
@@ -215,6 +235,18 @@ def resolve_tax(leg: LegRow) -> tuple[tuple[str, ...], tuple[str, ...], str, str
     return _ZERO_BLOCK, block, rule.kubun_code, rule.rate_code, tax_amount
 
 
+def _sticky_note(leg: LegRow) -> tuple[str, str]:
+    """付箋区分と付箋コメント(列42・列43)。経過措置の税区分にだけ付ける。
+
+    登録番号が摘要に無いことは根拠にしない(少額の取引など、番号が無くても
+    免税事業者とは限らないため)。
+    """
+    for entry in (leg.debit, leg.credit):
+        if _normalize_category(entry.tax_category).endswith(_TRANSITIONAL_SUFFIXES):
+            return _STICKY_EXEMPT_SUPPLIER
+    return _STICKY_NONE
+
+
 def _cash_flow_codes(debit_code: AccountCode, credit_code: AccountCode) -> tuple[str, str]:
     """資金繰り分類コード(列33・列34)を求める。
 
@@ -274,6 +306,7 @@ def build_row(leg: LegRow, accounts: AccountCodeTable) -> str:
     amount = int(leg.debit.amount)
     debit_block, credit_block, kubun_code, rate_code, tax_amount = resolve_tax(leg)
     cash_flow_type, cash_flow_code = _cash_flow_codes(debit_code, credit_code)
+    sticky_color, sticky_comment = _sticky_note(leg)
 
     fields = [
         leg.transaction_date.strftime("%Y/%m/%d"),  # 0
@@ -308,8 +341,8 @@ def build_row(leg: LegRow, accounts: AccountCodeTable) -> str:
         _q(leg.description),   # 35
         "0", "0", "0", "0", "0",  # 36-40
         "",                    # 41
-        "0",                   # 42
-        '""',                  # 43
+        sticky_color,          # 42 付箋区分
+        _q(sticky_comment),    # 43 付箋コメント
     ]
     return ",".join(fields)
 
