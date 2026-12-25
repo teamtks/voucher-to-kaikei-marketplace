@@ -18,6 +18,12 @@
 被害が大きいため、黙って落ちるのではなく気づけるようにする。
 
 標準入力にPreToolUseのJSONを受け取り、拒否する場合だけ判断を標準出力に返す。
+
+文字コードについて(重要):
+  Claudeは入力をUTF-8で渡してくるが、日本語版Windowsのsys.stdinは既定でcp932として
+  読む。そのため以前は、日本語を含むパス(「証憑書類」自体が日本語なので事実上すべて)
+  でJSONを読めず、止めるべき読み取りを通していた。必ずバイト列で受けてUTF-8として
+  読むこと。出力は、環境に左右されないよう日本語も\\uXXXXで書く(ASCIIだけになる)。
 """
 import json
 import sys
@@ -60,44 +66,48 @@ def decide(file_path: str) -> "str | None":
     return None
 
 
+def _emit(message: dict) -> None:
+    print(json.dumps(message))
+
+
 def main() -> None:
     try:
-        payload = json.load(sys.stdin)
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
     except Exception as e:
         # 読めない入力を黙って通すと、安全装置が働いていないことに誰も気づけない。
         # 通しはするが、必ず知らせる(受け渡しの形式が変わった場合にも気づける)。
-        print(json.dumps({
+        _emit({
             "systemMessage": (
                 "！ 黒塗りの安全装置に、読み取れない入力が渡されました"
                 f"({type(e).__name__})。この読み取りは止めていません。"
                 "証憑を黒塗りしてから読んでいるか、目視で確認してください。"
             )
-        }, ensure_ascii=False))
+        })
         return
 
     try:
         file_path = (payload.get("tool_input") or {}).get("file_path") or ""
         reason = decide(str(file_path))
     except Exception as e:
-        print(json.dumps({
+        _emit({
             "systemMessage": (
                 "！ 黒塗りの安全装置が正しく動きませんでした"
                 f"({type(e).__name__})。証憑を黒塗りしてから読み取っているか、"
                 "目視で確認してください。"
             )
-        }, ensure_ascii=False))
+        })
         return
 
     if reason is None:
         return
 
-    print(json.dumps({
+    _emit({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": reason,
         }
-    }, ensure_ascii=False))
+    })
 
 
 if __name__ == "__main__":
